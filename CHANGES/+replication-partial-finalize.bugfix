@@ -1,0 +1,1 @@
+Fixed replication leaving every distribution unservable when a single repository failed to sync. Distributions are now updated to their repository's latest content regardless of unrelated failures, and the replication task still reports the failures.

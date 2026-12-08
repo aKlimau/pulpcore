@@ -1027,10 +1027,10 @@ def test_replication_partial_failure_recovery(
     tmp_path,
     add_domain_objects_to_cleanup,
 ):
-    """Test that after a partially failed replication (some syncs succeed, some fail),
-    a subsequent successful replication correctly updates all distributions to their
-    latest repository versions — including versions created by the failed run's
-    successful syncs."""
+    """Test that a partially failed replication (some syncs succeed, some fail) still links
+    the distributions whose own sync succeeded, and that a subsequent successful replication
+    updates all distributions to their latest repository versions — including versions
+    created by the failed run's successful syncs."""
 
     source_domain = domain_factory()
     add_domain_objects_to_cleanup(source_domain)
@@ -1096,11 +1096,18 @@ def test_replication_partial_failure_recovery(
     version_detail = file_bindings.RepositoriesFileVersionsApi.read(version_from_failed_run)
     assert version_detail.content_summary.present["file.file"]["count"] == 1
 
-    # But distribution A was NOT updated — finalize never ran
+    # Distribution A serves its content even though B's sync failed
     replica_distro_a = file_bindings.DistributionsFileApi.list(
         name=distro_a.name, pulp_domain=replica_domain.name
     ).results[0]
-    assert replica_distro_a.repository_version is None
+    assert replica_distro_a.repository_version == version_from_failed_run
+
+    # Distribution B has nothing to serve — its repository never synced
+    replica_distro_b = file_bindings.DistributionsFileApi.list(
+        name=distro_b.name, pulp_domain=replica_domain.name
+    ).results[0]
+    version_b = file_bindings.RepositoriesFileVersionsApi.read(replica_distro_b.repository_version)
+    assert version_b.content_summary.present == {}
 
     # Fix upstream B: add content and create a publication. The distribution already
     # points to repository=repo_b, so it will automatically serve the latest

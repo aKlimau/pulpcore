@@ -168,20 +168,11 @@ def finalize_replication(server_pk, distro_repo_pairs, **kwargs):
     task = Task.current()
     task_group = TaskGroup.current()
     server = UpstreamPulp.objects.get(pk=server_pk)
-    failed_tasks = task_group.tasks.exclude(pk=task.pk).exclude(state=TASK_STATES.COMPLETED)
-    if failed_tasks.exists():
-        details = []
-        for t in failed_tasks:
-            error_desc = t.error.get("description", "unknown error") if t.error else t.state
-            details.append(f"  {t.name}: {error_desc}")
-        raise ReplicateError(
-            details="{} subtask(s) did not complete successfully:\n{}".format(
-                failed_tasks.count(), "\n".join(details)
-            )
-        )
+    failed_tasks = list(task_group.tasks.exclude(pk=task.pk).exclude(state=TASK_STATES.COMPLETED))
 
     # Atomically update all managed distributions to point to their repo's latest version,
-    # clearing any previous repository or publication references.
+    # clearing any previous repository or publication references. A repository whose own sync
+    # failed keeps the version it already had, so one broken sync cannot unlink the rest.
     with transaction.atomic():
         for distro_name, repo_pk in distro_repo_pairs:
             distro = Distribution.objects.get(name=distro_name, pulp_domain=server.pulp_domain)
@@ -198,6 +189,17 @@ def finalize_replication(server_pk, distro_repo_pairs, **kwargs):
                     distro.publication = None
                     distro.repository_version = latest_version
                     distro.save(update_fields=["repository", "publication", "repository_version"])
+
+    if failed_tasks:
+        details = []
+        for t in failed_tasks:
+            error_desc = t.error.get("description", "unknown error") if t.error else t.state
+            details.append(f"  {t.name}: {error_desc}")
+        raise ReplicateError(
+            details="{} subtask(s) did not complete successfully:\n{}".format(
+                len(failed_tasks), "\n".join(details)
+            )
+        )
 
     # Record timestamp of last successful replication.
     started_at = task_group.tasks.aggregate(Min("started_at"))["started_at__min"]
